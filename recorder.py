@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -581,6 +582,8 @@ def need_browser(mode, now):
     if not st.get("race_day"):
         return False
     if t < hm(datetime(2000, 1, 1, *EARLY_UNTIL)):
+        if not st.get("races"):
+            return True  # 場次清單係空（之前讀頁面時未有資料）：開瀏覽器，等 ensure_state 重新讀取
         return (st["date"], str(st["races"][0]), "早段") not in existing_keys(d)
     if st.get("trend_done"):
         return not st.get("results_done") and t < hm(datetime(2000, 1, 1, *TREND_DEADLINE))
@@ -792,4 +795,5 @@ if __name__ == "__main__":
         main()
     except Exception as e:  # noqa: BLE001
         print(f"錯誤：{e}")
+        traceback.print_exc()  # 印出出錯位置，方便睇 log
         sys.exit(1)
