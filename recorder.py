@@ -33,8 +33,15 @@ COLUMNS = ["記錄時間HKT", "日期", "場地", "場次", "開跑時間", "距
            "馬號", "馬名", "檔位", "負磅", "騎師", "練馬師", "獨贏賠率", "位置賠率",
            "獨贏彩池投注額", "位置彩池投注額"]
 
-# 開跑前時間點：(類別, 目標分鐘)。距開跑 <= 目標+2.5 分鐘，而且仲未過咗下一個時間點，就記錄一次。
-TARGETS = [("開跑前60", 60), ("開跑前30", 30), ("開跑前10", 10)]
+# 開跑前時間點：(類別, 目標分鐘)。距開跑 <= 目標+提早分鐘，而且仲未過咗下一個時間點，就記錄一次。
+# 舊時間點提早 2.5 分鐘開始記錄（實際約 62／32／12 分鐘，保持同舊數據一致）。
+# 開跑前5（2026/12/07 Tony 要求，用嚟比較耐性策略）只提早 0.5 分鐘，實際約 5 分鐘。
+TARGETS = [("開跑前60", 60), ("開跑前30", 30), ("開跑前10", 10), ("開跑前5", 5)]
+LEAD = {"開跑前5": 0.5}  # 其他類別預設 2.5
+
+
+def lead(cat):
+    return LEAD.get(cat, 2.5)
 EARLY_FROM, EARLY_UNTIL = (10, 40), (11, 30)   # 早段：10:40 – 11:29
 PRERACE_FROM = (11, 30)                         # 開跑前：11:30 起
 TREND_DELAY_MIN = 15                            # 最後一場開跑後 15 分鐘讀走勢
@@ -392,8 +399,8 @@ def due_categories(st, race, now, keys):
     mins = (post - now).total_seconds() / 60
     due = []
     for i, (cat, t) in enumerate(TARGETS):
-        nxt = TARGETS[i + 1][1] + 2.5 if i + 1 < len(TARGETS) else 0
-        if (st["date"], str(race), cat) not in keys and nxt < mins <= t + 2.5:
+        nxt = TARGETS[i + 1][1] + lead(TARGETS[i + 1][0]) if i + 1 < len(TARGETS) else 0
+        if (st["date"], str(race), cat) not in keys and nxt < mins <= t + lead(cat):
             due.append(cat)
     return due[-1:]  # 同一次只記最接近嗰個
 
@@ -412,7 +419,7 @@ def do_prerace(site, d, st):
         for cat in due_categories(st, race, rec, keys) if due == ["?"] else due:
             # 用頁面最新開跑時間再確認一次（開跑時間可能改咗）
             t = dict(TARGETS)[cat]
-            if mins <= t + 2.5:
+            if mins <= t + lead(cat):
                 hr = horse_rows(data, st, race, post, rec, cat)
                 check_rows(hr, f"{st['date']} 第{race}場 {cat}")
                 rows += add_turnover(site, d, st, race, hr, cat)
@@ -494,7 +501,7 @@ def next_event(st, d, now):
         post = datetime.combine(d, datetime.strptime(hmv, "%H:%M").time(), tzinfo=HKT)
         for cat, t in TARGETS:
             if (st["date"], str(race), cat) not in keys:
-                times.append(post - timedelta(minutes=t + 2.5))
+                times.append(post - timedelta(minutes=t + lead(cat)))
     if st["post"] and not st.get("trend_done"):
         last = max(datetime.combine(d, datetime.strptime(v, "%H:%M").time(), tzinfo=HKT) for v in st["post"].values())
         times.append(last + timedelta(minutes=TREND_DELAY_MIN))
