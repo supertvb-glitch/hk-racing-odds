@@ -70,7 +70,9 @@ def fetch(url, marker):
     if marker in html:
         return html
     print(f"  requests 讀到嘅頁面冇「{marker}」，改用 Playwright：{url}")
-    site = R.CURRENT_SITE
+    # recorder.py 以 __main__ 執行時，"import recorder" 係另一份 module，CURRENT_SITE 永遠係 None；
+    # 要睇埋 __main__ 嗰份，否則會開第二個 sync Playwright 而出錯。
+    site = R.CURRENT_SITE or getattr(sys.modules.get("__main__"), "CURRENT_SITE", None)
     if site is None:
         if _pw is None:
             _pw = R.Site()
