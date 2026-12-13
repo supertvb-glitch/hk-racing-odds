@@ -263,7 +263,7 @@ def append_csv(p, cols, rows):
 
 
 # ---------- 主要動作 ----------
-def do_card(d, code):
+def do_card(d, code, races=None):
     venue = R.VENUES[code]
     ds = f"{d:%Y/%m/%d}"
     p_card = season_file(d, "排位表")
@@ -271,7 +271,9 @@ def do_card(d, code):
     done = {r["場次"] for r in read_csv(p_card) if r["日期"] == ds}
     have_hist = {(r["馬匹ID"], r["往績日期"], r["往績場次編號"]) for r in read_csv(p_hist)}
     n, last, total = 1, None, 0
-    while n <= 14:
+    # 已知場次（state）就唔好再讀最後一場之後嘅頁（2026/12/13：第 1–10 場已讀，再讀第 11 場冇馬名，觸發 Playwright 出錯）
+    max_n = max(int(x) for x in races) if races else 14
+    while n <= max_n:
         if last is not None and n > last:
             break
         if str(n) in done:

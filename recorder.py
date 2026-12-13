@@ -738,7 +738,7 @@ def main():
                 extras.snapshot_info(site, d, st, tag)
         if mode == "auto" and t >= hm(datetime(2000, 1, 1, *EARLY_FROM)) and not st.get("card_done"):
             import racecard
-            racecard.do_card(d, st["code"])
+            racecard.do_card(d, st["code"], st["races"])
             st = (load_state(d) or st) | {"card_done": True, "post": st["post"], "races": st["races"]}
             save_state(d, st)
             push_now("排位表完成")
