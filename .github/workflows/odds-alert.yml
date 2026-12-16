@@ -1,0 +1,80 @@
+name: 耐性D 賠率通知
+
+on:
+  schedule:
+    # 香港 12:00–23:45 每 15 分鐘（UTC 04–15）。每次處理之後 45 分鐘內開始監察嘅候選場次。
+    - cron: '*/15 4-15 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'auto=同定時一樣；race=即刻監察指定場次；test=只發測試通知'
+        type: choice
+        default: auto
+        options: [auto, race, test]
+      race:
+        description: '場次（race 模式用）'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: odds-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 測試通知
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test'
+        run: python3 alert.py test
+
+      - name: 取私人數據 repo（放喺 data/）
+        if: github.event_name == 'schedule' || inputs.mode != 'test'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/hk-racing-data
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+
+      - uses: actions/setup-python@v5
+        if: github.event_name == 'schedule' || inputs.mode != 'test'
+        with:
+          python-version: '3.12'
+
+      - name: 今次有冇候選場次
+        id: need
+        if: github.event_name == 'schedule' || inputs.mode != 'test'
+        run: |
+          if [ "${{ inputs.mode }}" = "race" ]; then echo "need=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          python - <<'PY'
+          import os, alert, recorder as R
+          from datetime import datetime, timedelta
+          now = R.now_hkt(); d = now.date(); st = R.load_state(d) or {}
+          need = False
+          if st.get("race_day"):
+              for k in alert.candidates(d):
+                  hm = st.get("post", {}).get(str(k))
+                  if not hm: continue
+                  post = datetime.combine(d, datetime.strptime(hm, "%H:%M").time(), tzinfo=R.HKT)
+                  if post > now and post - timedelta(minutes=31) <= now + timedelta(minutes=45): need = True
+          print("need", need)
+          open(os.environ["GITHUB_OUTPUT"], "a").write(f"need={'true' if need else 'false'}\n")
+          PY
+
+      - name: 安裝套件
+        if: steps.need.outputs.need == 'true'
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: 監察賠率同通知
+        if: steps.need.outputs.need == 'true'
+        run: python alert.py ${{ inputs.mode == 'race' && format('race {0}', inputs.race) || 'auto' }}
