@@ -752,6 +752,8 @@ def main():
                     if tag:
                         extras.snapshot_info(site, d, st, tag)
                     extras.fire_routine(st, [x[1:x.index("場")] for x in done if x.endswith("開跑前10")])
+                    import alert
+                    alert.fire_from_recorder(st, d, done)
                 if not st.get("trend_done") and trend_due(st, d, now_hkt()):
                     if hm(now_hkt()) >= hm(datetime(2000, 1, 1, *TREND_DEADLINE)):
                         raise RuntimeError("已經太接近午夜，未能記錄走勢")

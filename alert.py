@@ -14,7 +14,9 @@
 import csv
 import json
 import os
+import subprocess
 import sys
+from pathlib import Path
 import urllib.request
 from datetime import datetime, timedelta
 from time import sleep
@@ -137,6 +139,32 @@ def monitor(site, d, code, venue, race, force=False):
         notify(f"第{race}場 開跑前未達標", f"最後一次（距開跑約 {last[2]:.0f} 分鐘）頭3熱合計 {last[1]:.0%}，未到 55%。",
                priority=2, tags=["zzz"])
     R.push_now(f"監察 第{race}場 完")
+
+
+def fire_from_recorder(st, d, done):
+    """由 recorder 呼叫：候選場次一記錄完「開跑前30」（或後備「開跑前10」），就觸發 odds-alert 監察嗰場。
+    用 st["alert_fired"] 防止重複觸發。出錯只警告，唔影響記錄器。"""
+    try:
+        if os.environ.get("GITHUB_ACTIONS") != "true" or not st.get("race_day"):
+            return
+        cands = set(candidates(d))
+        fired = set(st.get("alert_fired", []))
+        for x in done:
+            if not (x.endswith("開跑前30") or x.endswith("開跑前10")):
+                continue
+            race = int(x[1:x.index("場")])
+            if race not in cands or race in fired:
+                continue
+            r = subprocess.run(["gh", "workflow", "run", "odds-alert.yml", "-f", "mode=race", "-f", f"race={race}"],
+                               cwd=Path(__file__).parent, capture_output=True, text=True)
+            if r.returncode == 0:
+                fired.add(race)
+                print(f"  已觸發耐性D 賠率監察：第 {race} 場")
+            else:
+                print(f"  ⚠️ 觸發賠率監察失敗：{(r.stderr or r.stdout).strip()[:300]}")
+        st["alert_fired"] = sorted(fired)
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠️ 觸發賠率監察出錯（唔影響記錄）：{e!r}"[:300])
 
 
 def main():

@@ -1,9 +1,7 @@
 name: 耐性D 賠率通知
 
 on:
-  schedule:
-    # 香港 12:00–23:45 每 15 分鐘（UTC 04–15）。每次處理之後 45 分鐘內開始監察嘅候選場次。
-    - cron: '*/15 4-15 * * *'
+  # 唔再用 GitHub 定時（2026/12/16 一次都冇行）。賽馬日由 record-odds 記錄完候選場次「開跑前30」就觸發 mode=race。
   workflow_dispatch:
     inputs:
       mode:
@@ -20,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: odds-alert
+  group: odds-alert-${{ inputs.race || inputs.mode }}
   cancel-in-progress: false
 
 jobs:
