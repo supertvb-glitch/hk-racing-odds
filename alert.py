@@ -2,7 +2,7 @@
 耐性D 賠率達標手機通知（只做模擬記錄，唔會投注）
 
 條件：跑馬地、12 匹或以上、1650 米或以上、第四班。
-開跑前 30 分鐘起，每 2.5 分鐘讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv），
+開跑前 30 分鐘起，每 2.5 分鐘、開跑前 7 分鐘內每 30 秒讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv），
 計頭 3 熱合計勝出機會（1/賠率 正規化）。第一次 >= 55% 就經 ntfy 推送手機通知，
 列出第 3–11 熱（Tony 12/12 留大注：四重彩 3–11 熱 $3,024）。開跑時仍未達標，會發一個「未達標」通知。
 
@@ -23,6 +23,9 @@ import recorder as R
 
 WINDOW_MIN = 30          # 開跑前幾多分鐘開始
 EVERY_SEC = 150          # 每 2.5 分鐘
+FAST_MIN = 7             # 開跑前 7 分鐘內（Tony 12/16 要求）
+FAST_SEC = 30            # 改為每 30 秒讀一次
+PUSH_EVERY_SEC = 120     # 快讀期間每 2 分鐘先 push 一次資料（達標即刻 push）
 THRESHOLD = 0.55
 LOOKAHEAD_MIN = 45       # 今次執行處理幾多分鐘內開始窗口嘅場次
 TOPIC = os.environ.get("NTFY_TOPIC") or "hkodds-a7k3q9x2m4"
@@ -80,10 +83,15 @@ def save_rows(d, rows):
         w.writerows(rows)
 
 
+def r_alert_now(rows):
+    return any(r.get("已通知") == "Y" for r in rows)
+
+
 def monitor(site, d, code, venue, race, force=False):
     st = {"date": f"{d:%Y/%m/%d}", "venue": venue, "code": code, "post": {}}
     alerted = False
     last = None
+    last_push = None
     while True:
         try:
             data, post = R.read_wp(site, d, st, race)
@@ -116,8 +124,15 @@ def monitor(site, d, code, venue, race, force=False):
             alerted = notify(f"耐性D達標 第{race}場 {post:%H:%M}（頭3熱 {top3:.0%}）",
                              f"距開跑約 {mins:.0f} 分鐘\n頭3熱：{heads}\n四重彩全包第3–11熱（$3,024）：\n" + "\n".join(lines)
                              + "\n（模擬記錄，唔係投注建議）", priority=5, tags=["rotating_light"])
-        R.push_now(f"監察 第{race}場")
-        sleep(min(EVERY_SEC, max(5, mins * 60 - 20)))
+        if mins > FAST_MIN or last_push is None or r_alert_now(rows) \
+                or (now - last_push).total_seconds() >= PUSH_EVERY_SEC:
+            R.push_now(f"監察 第{race}場")
+            last_push = R.now_hkt()
+        if mins > FAST_MIN:
+            gap = min(EVERY_SEC, max(5, (mins - FAST_MIN) * 60))  # 唔好錯過 7 分鐘快讀起點
+        else:
+            gap = FAST_SEC
+        sleep(min(gap, max(5, mins * 60 - 20)))
     if not alerted and last:
         notify(f"第{race}場 開跑前未達標", f"最後一次（距開跑約 {last[2]:.0f} 分鐘）頭3熱合計 {last[1]:.0%}，未到 55%。",
                priority=2, tags=["zzz"])
