@@ -4,7 +4,7 @@
 條件：跑馬地、12 匹或以上、1650 米或以上、第四班。
 開跑前 30 分鐘起，每 2.5 分鐘讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv），
 計頭 3 熱合計勝出機會（1/賠率 正規化）。第一次 >= 55% 就經 ntfy 推送手機通知，
-列出第 4–11 熱。開跑時仍未達標，會發一個「未達標」通知。
+列出第 3–11 熱（Tony 12/12 留大注：四重彩 3–11 熱 $3,024）。開跑時仍未達標，會發一個「未達標」通知。
 
 用法：
   python alert.py auto        # 由 GitHub Actions 定時呼叫：處理之後 45 分鐘內開始監察嘅候選場次
@@ -111,10 +111,10 @@ def monitor(site, d, code, venue, race, force=False):
         save_rows(d, rows)
         print(f"  第 {race} 場 距開跑 {mins:.1f} 分鐘：頭3熱合計 {top3:.1%}（{len(rk)} 匹有賠率）")
         if hit and not alerted:
-            lines = [f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in rk[3:11]]
+            lines = [f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in rk[2:11]]
             heads = "、".join(f"{r['馬號']}號{o:g}" for o, _, r in rk[:3])
             alerted = notify(f"耐性D達標 第{race}場 {post:%H:%M}（頭3熱 {top3:.0%}）",
-                             f"距開跑約 {mins:.0f} 分鐘\n頭3熱：{heads}\n第4–11熱：\n" + "\n".join(lines)
+                             f"距開跑約 {mins:.0f} 分鐘\n頭3熱：{heads}\n四重彩全包第3–11熱（$3,024）：\n" + "\n".join(lines)
                              + "\n（模擬記錄，唔係投注建議）", priority=5, tags=["rotating_light"])
         R.push_now(f"監察 第{race}場")
         sleep(min(EVERY_SEC, max(5, mins * 60 - 20)))
