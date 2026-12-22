@@ -11,7 +11,8 @@ Tony 2026/12/22 決定：ntfy 只留「跑馬地主力」，取消耐性D 同沙
 
 用法：
   python alert.py auto        # 處理之後 45 分鐘內開始監察嘅候選場次
-  python alert.py race 6      # 即刻監察今日第 6 場（唔理條件，測試用）
+  python alert.py race 6      # 即刻監察今日第 6 場（只限主力場次；其他場次會略過）
+  python alert.py race 6 force  # 唔理條件照監察（測試用）
   python alert.py test        # 只發一個測試通知
 """
 import csv
@@ -240,6 +241,10 @@ def main():
     strats = race_strategies(d)
     if mode == "race":
         races = [int(sys.argv[2])]
+        forced = len(sys.argv) > 3 and sys.argv[3] == "force"
+        if not forced and races[0] not in strats:
+            print(f"第 {races[0]} 場唔係跑馬地主力場次（今日主力：{list(strats)}），唔監察、唔通知。")
+            return
     else:
         posts = {int(k): v for k, v in st.get("post", {}).items()}
         races = []
