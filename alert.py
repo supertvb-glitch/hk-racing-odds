@@ -1,22 +1,22 @@
 """
-耐性D／沙田博冷 賠率達標手機通知（只做模擬記錄，唔會投注）
+跑馬地主力策略臨場手機通知（只讀賠率，唔會投注）
 
-耐性D 條件：跑馬地、12 匹或以上、1650 米或以上、第四班；頭3熱合計 >= 55% 通知第 3–11 熱。
-沙田博冷（全天候第四班大場博冷，2026/12/16 Tony 要求加）：沙田全天候跑道、第四班、13 匹或以上；
-大熱獨贏 >= 3 倍就通知第 4–10 熱（四重彩全包 $840）。數據時間點類別記做「監察博冷」。
-通知咗之後，如果開跑時已經唔再達標，會再發一個「收市已唔達標」通知。
-以下說明以耐性D 為例：
-開跑前 30 分鐘起，每 2.5 分鐘、開跑前 7 分鐘內每 30 秒讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv），
-計頭 3 熱合計勝出機會（1/賠率 正規化）。第一次 >= 55% 就經 ntfy 推送手機通知，
-列出第 3–11 熱（Tony 12/12 留大注：四重彩 3–11 熱 $3,024）。開跑時仍未達標，會發一個「未達標」通知。
+Tony 2026/12/22 決定：ntfy 只留「跑馬地主力」，取消耐性D 同沙田博冷通知。
+跑馬地主力條件：跑馬地、第五班、路程 1400–1650 米（冇賠率門檻，合條件就買）。
+買法：四重彩，膽 1熱＋4熱（膽喺頭四名任何位置），拖第 5–10 熱，
+6 隻腳揀 2 隻 × 24 種次序＝360 注，每注 $5（$1,800）。熱門按獨贏賠率由低至高，同賠率細馬號排先。
+
+開跑前 30 分鐘起每 2.5 分鐘、開跑前 7 分鐘內每 30 秒讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv）。
+開跑前約 6 分鐘經 ntfy 推送膽同腳嘅馬號；之後如果膽或者腳變咗，再推「更新」（最多 3 次）。
 
 用法：
-  python alert.py auto        # 由 GitHub Actions 定時呼叫：處理之後 45 分鐘內開始監察嘅候選場次
+  python alert.py auto        # 處理之後 45 分鐘內開始監察嘅候選場次
   python alert.py race 6      # 即刻監察今日第 6 場（唔理條件，測試用）
   python alert.py test        # 只發一個測試通知
 """
 import csv
 import json
+import math
 import os
 import subprocess
 import sys
@@ -34,6 +34,10 @@ FAST_SEC = 30            # 改為每 30 秒讀一次
 PUSH_EVERY_SEC = 120     # 快讀期間每 2 分鐘先 push 一次資料（達標即刻 push）
 THRESHOLD = 0.55
 LOOKAHEAD_MIN = 45       # 今次執行處理幾多分鐘內開始窗口嘅場次
+ALERT_MIN = 6            # 開跑前幾多分鐘推送膽腳
+UNIT = 5                 # 每注金額（Tony 2026/12/21 定 $5）
+MAX_UPDATES = 3          # 推送之後排名變咗，最多再推幾次更新
+STRATEGY = "跑馬地主力"
 TOPIC = os.environ.get("NTFY_TOPIC") or "hkodds-a7k3q9x2m4"
 COLS = R.COLUMNS + ["頭三熱合計機率", "已通知"]
 
@@ -69,10 +73,8 @@ def card_races(d):
 
 def strategy_of(info):
     venue, cls, dist, n, track = info
-    if venue == "跑馬地" and cls == "第四班" and dist >= 1650 and n >= 12:
-        return "耐性D"
-    if venue == "沙田" and "全天候" in track and cls == "第四班" and n >= 13:
-        return "沙田博冷"
+    if venue == "跑馬地" and cls == "第五班" and 1400 <= dist <= 1650:
+        return STRATEGY
     return None
 
 
@@ -84,31 +86,37 @@ def candidates(d):
     return list(race_strategies(d))
 
 
-def check(strategy, rk):
-    """回傳 (達標?, 數值文字, 頭3熱合計)"""
-    top3 = sum(p for _, p, _ in rk[:3])
-    if strategy == "沙田博冷":
-        fav = rk[0][0] if rk else 0
-        return fav >= 3 and len(rk) >= 10, f"大熱 {fav:g} 倍", top3
-    return top3 >= THRESHOLD and len(rk) >= 4, f"頭3熱 {top3:.0%}", top3
+def selection(rk):
+    """回傳 (膽, 腳)：膽＝1熱同4熱，腳＝第5–10熱"""
+    return rk[0:1] + rk[3:4], rk[4:10]
 
 
-def alert_text(strategy, race, post, mins, rk, val):
-    heads = "、".join(f"{r['馬號']}號{o:g}" for o, _, r in rk[:3])
-    if strategy == "沙田博冷":
-        lines = [f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in rk[3:10]]
-        return (f"沙田博冷達標 第{race}場 {post:%H:%M}（{val}）",
-                f"距開跑約 {mins:.0f} 分鐘\n頭3熱（唔要）：{heads}\n四重彩全包第4–10熱（$840）：\n" + "\n".join(lines)
-                + "\n（模擬記錄，唔係投注建議）")
-    lines = [f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in rk[2:11]]
-    return (f"耐性D達標 第{race}場 {post:%H:%M}（{val}）",
-            f"距開跑約 {mins:.0f} 分鐘\n頭3熱：{heads}\n四重彩全包第3–11熱（$3,024）：\n" + "\n".join(lines)
-            + "\n（模擬記錄，唔係投注建議）")
+def sel_key(rk):
+    b, l = selection(rk)
+    return tuple(r["馬號"] for _, _, r in b), tuple(sorted(r["馬號"] for _, _, r in l))
+
+
+def alert_text(race, post, mins, rk, update=False):
+    b, l = selection(rk)
+    n = len(l)
+    combos = 24 * math.comb(n, 2) if n >= 2 else 0
+    fmt = lambda x: "、".join(f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in x)
+    nos = lambda x: " ".join(r["馬號"] for _, _, r in x)
+    head = "⚠️ 更新" if update else "🐎"
+    title = f"{head} 跑馬地主力 第{race}場 {post:%H:%M}｜膽 {nos(b)}｜腳 {nos(l)}"
+    msg = (f"距開跑約 {mins:.0f} 分鐘\n"
+           f"膽（1熱、4熱）：{fmt(b)}\n"
+           f"腳（第5–10熱）：{fmt(l)}\n"
+           f"四重彩膽拖（膽任何位置）：{combos} 注 × ${UNIT}＝${combos * UNIT:,}\n"
+           f"注單應該顯示 {combos} 注；以你落注時最新賠率為準。")
+    if update:
+        msg = "排名變咗，膽或腳唔同咗！\n" + msg
+    return title, msg
 
 
 def ranked(rows):
     live = [(R.num(r["獨贏賠率"]), r) for r in rows if R.num(r["獨贏賠率"])]
-    live.sort(key=lambda x: x[0])
+    live.sort(key=lambda x: (x[0], int(x[1]["馬號"]) if str(x[1]["馬號"]).isdigit() else 99))
     inv = sum(1 / o for o, _ in live)
     return [(o, (1 / o) / inv, r) for o, r in live]
 
@@ -127,9 +135,11 @@ def r_alert_now(rows):
     return any(r.get("已通知") == "Y" for r in rows)
 
 
-def monitor(site, d, code, venue, race, force=False, strategy="耐性D"):
+def monitor(site, d, code, venue, race, force=False, strategy=STRATEGY):
     st = {"date": f"{d:%Y/%m/%d}", "venue": venue, "code": code, "post": {}}
     alerted = False
+    sent = None
+    updates = 0
     last = None
     last_push = None
     while True:
@@ -148,34 +158,44 @@ def monitor(site, d, code, venue, race, force=False, strategy="耐性D"):
             continue
         if mins <= 0:
             break
-        rows = R.horse_rows(data, st, race, post, now, "監察博冷" if strategy == "沙田博冷" else "監察")
+        rows = R.horse_rows(data, st, race, post, now, "監察主力")
         rk = ranked(rows)
-        hit, val, top3 = check(strategy, rk)
-        last = (rk, top3, mins, hit, val)
+        top3 = sum(p for _, p, _ in rk[:3])
+        ready = len(rk) >= 6
+        key = sel_key(rk) if ready else None
+        due = ready and (mins <= ALERT_MIN or force)
+        fire = due and not alerted
+        upd = alerted and ready and key != sent and updates < MAX_UPDATES and mins >= 1
+        last = (rk, mins)
         for r in rows:
             r["頭三熱合計機率"] = f"{top3:.4f}"
-            r["已通知"] = "Y" if (hit and not alerted) else ""
+            r["已通知"] = "Y" if (fire or upd) else ""
         save_rows(d, rows)
-        print(f"  [{strategy}] 第 {race} 場 距開跑 {mins:.1f} 分鐘：{val}，頭3熱合計 {top3:.1%}（{len(rk)} 匹有賠率）")
-        if hit and not alerted:
-            title, msg = alert_text(strategy, race, post, mins, rk, val)
+        print(f"  [{strategy}] 第 {race} 場 距開跑 {mins:.1f} 分鐘：膽腳 {key}（{len(rk)} 匹有賠率）")
+        if fire:
+            title, msg = alert_text(race, post, mins, rk)
             alerted = notify(title, msg, priority=5, tags=["rotating_light"])
+            if alerted:
+                sent = key
+        elif upd:
+            title, msg = alert_text(race, post, mins, rk, update=True)
+            if notify(title, msg, priority=5, tags=["warning"]):
+                sent = key
+                updates += 1
         if mins > FAST_MIN or last_push is None or r_alert_now(rows) \
                 or (now - last_push).total_seconds() >= PUSH_EVERY_SEC:
             R.push_now(f"監察 第{race}場")
             last_push = R.now_hkt()
         if mins > FAST_MIN:
-            gap = min(EVERY_SEC, max(5, (mins - FAST_MIN) * 60))  # 唔好錯過 7 分鐘快讀起點
+            gap = min(EVERY_SEC, max(5, (mins - FAST_MIN) * 60))
         else:
             gap = FAST_SEC
+        if not alerted and mins > ALERT_MIN:
+            gap = min(gap, max(5, (mins - ALERT_MIN) * 60))  # 唔好錯過推送時間
         sleep(min(gap, max(5, mins * 60 - 20)))
-    if last and not alerted:
-        rule = "大熱要 3 倍或以上" if strategy == "沙田博冷" else "頭3熱合計要 55%"
-        notify(f"第{race}場 開跑前未達標（{strategy}）", f"最後一次（距開跑約 {last[2]:.0f} 分鐘）{last[4]}，{rule}。",
-               priority=2, tags=["zzz"])
-    elif last and alerted and not last[3]:
-        notify(f"第{race}場 收市已唔達標（{strategy}）", f"通知之後賠率變咗：最後一次（距開跑約 {last[2]:.0f} 分鐘）{last[4]}。",
-               priority=3, tags=["warning"])
+    if not alerted:
+        notify(f"⚠️ 跑馬地主力 第{race}場 冇推到膽腳", "讀唔到足夠賠率（或者通知發送失敗），請自己喺馬會睇：膽 1熱＋4熱，拖第 5–10 熱。",
+               priority=5, tags=["warning"])
     R.push_now(f"監察 第{race}場 完")
 
 
@@ -208,7 +228,7 @@ def fire_from_recorder(st, d, done):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "auto"
     if mode == "test":
-        ok = notify("測試通知", "耐性D 賠率通知已接通 ✅")
+        ok = notify("測試通知", "跑馬地主力賠率通知已接通 ✅")
         sys.exit(0 if ok else 1)
     now = R.now_hkt()
     d = now.date()
@@ -236,7 +256,7 @@ def main():
     site = R.Site()
     try:
         for k in races:
-            monitor(site, d, code, venue, k, force=(mode == "race"), strategy=strats.get(k, "耐性D"))
+            monitor(site, d, code, venue, k, force=(mode == "race"), strategy=strats.get(k, STRATEGY))
     finally:
         site.close()
 
