@@ -1,13 +1,13 @@
 """
 跑馬地主力策略臨場手機通知（只讀賠率，唔會投注）
 
+Tony 2026/12/28 決定：主力策略歷史審核唔合格，改為【只作紀錄，唔落注】，通知唔再寫買法、注碼同金額。
 Tony 2026/12/22 決定：ntfy 只留「跑馬地主力」，取消耐性D 同沙田博冷通知。
-跑馬地主力條件：跑馬地、第五班、路程 1400–1650 米（冇賠率門檻，合條件就買）。
-買法：四重彩，膽 1熱＋4熱（膽喺頭四名任何位置），拖第 5–10 熱，
-6 隻腳揀 2 隻 × 24 種次序＝360 注，每注 $5（$1,800）。熱門按獨贏賠率由低至高，同賠率細馬號排先。
+跑馬地主力條件：跑馬地、第五班、路程 1400–1650 米。
+紀錄內容：第 1、4 熱同第 5–10 熱嘅馬號。熱門按獨贏賠率由低至高，同賠率細馬號排先。
 
 開跑前 30 分鐘起每 2.5 分鐘、開跑前 7 分鐘內每 30 秒讀一次獨贏賠率（寫入 data/{季}_賠率監察.csv）。
-開跑前約 7 分鐘經 ntfy 推送膽同腳嘅馬號；之後如果膽或者腳變咗，再推「更新」（最多 3 次）。
+開跑前約 7 分鐘經 ntfy 推送一次紀錄通知；之後排名變咗只寫入檔案，唔再推送。
 
 用法：
   python alert.py auto        # 處理之後 45 分鐘內開始監察嘅候選場次
@@ -17,7 +17,6 @@ Tony 2026/12/22 決定：ntfy 只留「跑馬地主力」，取消耐性D 同沙
 """
 import csv
 import json
-import math
 import os
 import subprocess
 import sys
@@ -36,8 +35,7 @@ PUSH_EVERY_SEC = 120     # 快讀期間每 2 分鐘先 push 一次資料（達�
 THRESHOLD = 0.55
 LOOKAHEAD_MIN = 45       # 今次執行處理幾多分鐘內開始窗口嘅場次
 ALERT_MIN = 7            # 開跑前幾多分鐘推送膽腳（Tony 2026-12-22 改 7 分鐘）
-UNIT = 5                 # 每注金額（Tony 2026/12/21 定 $5）
-MAX_UPDATES = 3          # 推送之後排名變咗，最多再推幾次更新
+MAX_UPDATES = 0          # 只作紀錄，排名變咗唔再推更新（Tony 2026-12-28）
 STRATEGY = "跑馬地主力"
 TOPIC = os.environ.get("NTFY_TOPIC") or "hkodds-a7k3q9x2m4"
 COLS = R.COLUMNS + ["頭三熱合計機率", "已通知"]
@@ -99,19 +97,12 @@ def sel_key(rk):
 
 def alert_text(race, post, mins, rk, update=False):
     b, l = selection(rk)
-    n = len(l)
-    combos = 24 * math.comb(n, 2) if n >= 2 else 0
     fmt = lambda x: "、".join(f"{r['馬號']}號 {r['馬名']} {o:g}" for o, _, r in x)
-    nos = lambda x: " ".join(r["馬號"] for _, _, r in x)
-    head = "⚠️ 更新" if update else "🐎"
-    title = f"{head} 跑馬地主力 第{race}場 {post:%H:%M}｜膽 {nos(b)}｜腳 {nos(l)}"
+    title = f"📝 只作紀錄，唔落注｜跑馬地第{race}場 {post:%H:%M}"
     msg = (f"距開跑約 {mins:.0f} 分鐘\n"
-           f"膽（1熱、4熱）：{fmt(b)}\n"
-           f"腳（第5–10熱）：{fmt(l)}\n"
-           f"四重彩膽拖（膽任何位置）：{combos} 注 × ${UNIT}＝${combos * UNIT:,}\n"
-           f"注單應該顯示 {combos} 注；以你落注時最新賠率為準。")
-    if update:
-        msg = "排名變咗，膽或腳唔同咗！\n" + msg
+           f"第1、4熱：{fmt(b)}\n"
+           f"第5–10熱：{fmt(l)}\n"
+           "呢個策略歷史審核唔合格，只作紙上紀錄，唔使落注。")
     return title, msg
 
 
@@ -175,7 +166,7 @@ def monitor(site, d, code, venue, race, force=False, strategy=STRATEGY):
         print(f"  [{strategy}] 第 {race} 場 距開跑 {mins:.1f} 分鐘：膽腳 {key}（{len(rk)} 匹有賠率）")
         if fire:
             title, msg = alert_text(race, post, mins, rk)
-            alerted = notify(title, msg, priority=5, tags=["rotating_light"])
+            alerted = notify(title, msg, priority=3, tags=["memo"])
             if alerted:
                 sent = key
         elif upd:
@@ -195,8 +186,8 @@ def monitor(site, d, code, venue, race, force=False, strategy=STRATEGY):
             gap = min(gap, max(5, (mins - ALERT_MIN) * 60))  # 唔好錯過推送時間
         sleep(min(gap, max(5, mins * 60 - 20)))
     if not alerted:
-        notify(f"⚠️ 跑馬地主力 第{race}場 冇推到膽腳", "讀唔到足夠賠率（或者通知發送失敗），請自己喺馬會睇：膽 1熱＋4熱，拖第 5–10 熱。",
-               priority=5, tags=["warning"])
+        notify(f"⚠️ 跑馬地第{race}場 紀錄通知失敗", "讀唔到足夠賠率（或者通知發送失敗）。策略只作紀錄，唔使落注，亦唔使做任何嘢。",
+               priority=3, tags=["warning"])
     R.push_now(f"監察 第{race}場 完")
 
 
